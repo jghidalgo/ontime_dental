@@ -474,6 +474,8 @@ const translations: Record<Language, Record<string, string>> = {
     'No cases were found with the selected criteria.': 'No se encontraron casos con los criterios seleccionados.',
     'Select a filter and press "Search" to display results.': 'Selecciona un criterio y presiona "Buscar" para ver los resultados.',
     'Patient': 'Paciente',
+    'Date of birth is not a valid date: {month} {day}, {year} does not exist.': 'La fecha de nacimiento no es válida: el {day} de {month} de {year} no existe.',
+    'Start date is not a valid date: {month} {day}, {year} does not exist.': 'La fecha de inicio no es válida: el {day} de {month} de {year} no existe.',
     'Birthdate': 'Nacimiento',
     'Reservation': 'Reserva',
     'Status': 'Estado',
