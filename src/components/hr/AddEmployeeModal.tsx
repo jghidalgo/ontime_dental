@@ -6,6 +6,7 @@ import { useTranslations } from '@/lib/i18n';
 import { CREATE_EMPLOYEE } from '@/graphql/employee-mutations';
 import { GET_EMPLOYEES } from '@/graphql/employee-queries';
 import { GET_COMPANIES } from '@/graphql/company-queries';
+import { isValidCalendarDate } from '@/lib/calendar-date';
 
 type AddEmployeeModalProps = {
   isOpen: boolean;
@@ -174,11 +175,40 @@ export default function AddEmployeeModal({ isOpen, onClose }: AddEmployeeModalPr
     return `${monthIndex.toString().padStart(2, '0')}/${day}/${year}`;
   };
 
+  const isCompleteInvalidDate = (month: string, day: string, year: string): boolean => {
+    if (!month || !day || !year) return false;
+    return !isValidCalendarDate(monthOptions.indexOf(month) + 1, Number(day), Number(year));
+  };
+
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
 
     const dateOfBirth = formatDateString(formState.birthMonth, formState.birthDay, formState.birthYear);
     const joined = formatDateString(formState.startMonth, formState.startDay, formState.startYear);
+
+    if (isCompleteInvalidDate(formState.birthMonth, formState.birthDay, formState.birthYear)) {
+      showSnackbar(
+        t('Date of birth is not a valid date: {month} {day}, {year} does not exist.', {
+          month: t(formState.birthMonth),
+          day: Number(formState.birthDay),
+          year: formState.birthYear
+        }),
+        'error'
+      );
+      return;
+    }
+
+    if (isCompleteInvalidDate(formState.startMonth, formState.startDay, formState.startYear)) {
+      showSnackbar(
+        t('Start date is not a valid date: {month} {day}, {year} does not exist.', {
+          month: t(formState.startMonth),
+          day: Number(formState.startDay),
+          year: formState.startYear
+        }),
+        'error'
+      );
+      return;
+    }
 
     // Validate required fields
     if (!formState.companyId) {
