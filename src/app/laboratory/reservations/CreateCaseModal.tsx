@@ -100,6 +100,13 @@ export default function CreateCaseModal({ procedure, date, autoSchedule = false,
   const [selectedTechnicianId, setSelectedTechnicianId] = useState<string>('');
   const [selectedProcedure, setSelectedProcedure] = useState<string>(() => (procedure && procedure !== 'New Case' ? procedure : ''));
   const [availableProcedures, setAvailableProcedures] = useState<string[]>([]);
+  const [priority, setPriority] = useState<string>('normal');
+  const [shadeGuide, setShadeGuide] = useState<string>('');
+  const [materialType, setMaterialType] = useState<string>('');
+  const [toothNumbersInput, setToothNumbersInput] = useState<string>('');
+  const [estimatedCompletion, setEstimatedCompletion] = useState<string>('');
+  const [notes, setNotes] = useState<string>('');
+  const [currentStep, setCurrentStep] = useState<number>(0);
   const [error, setError] = useState<string | null>(null);
 
   const { data: labsData, loading: labsLoading } = useQuery(GET_LABORATORIES);
@@ -290,52 +297,74 @@ export default function CreateCaseModal({ procedure, date, autoSchedule = false,
     }
   };
 
+  const steps = [
+    { title: t('Patient'), description: t('Clinic and patient') },
+    { title: t('Case Details'), description: t('Lab, procedure and doctor') },
+    { title: t('Specifications'), description: t('Technical details and notes') },
+    { title: t('Review'), description: t('Confirm and create') },
+  ];
+  const lastStep = steps.length - 1;
+
+  const selectedLabObj = laboratories.find((l: any) => l.id === selectedLab);
+  const selectedPatientObj = patientType === 'existing' ? patients.find((p: any) => p.id === selectedPatient) : undefined;
+  const toothNumbers = toothNumbersInput.split(',').map((tooth) => tooth.trim()).filter(Boolean);
+
+  // Returns the first problem that keeps the given step from being complete.
+  // Required text, date and select fields are also checked natively by the browser.
+  const validateStep = (step: number): string | null => {
+    if (step === 0) {
+      if (!selectedCompanyId) return t('Please select a clinic first');
+      if (patientType === 'existing' && !selectedPatient) return t('Please select an existing patient');
+    }
+    if (step === 1) {
+      if (!selectedLab) return t('Please select a laboratory');
+      if (!selectedProcedure) return t('Please select a procedure');
+      if (!selectedDoctorId) return t('Please select a doctor');
+    }
+    return null;
+  };
+
+  const goToStep = (step: number) => {
+    setError(null);
+    setCurrentStep(step);
+  };
+
   const handleSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setError(null);
 
-    // Validate that clinic is selected (which provides companyId)
-    if (!selectedCompanyId) {
-      setError('Please select a clinic first');
+    const stepError = validateStep(currentStep);
+    if (stepError) {
+      setError(stepError);
       return;
     }
 
-    if (!selectedLab) {
-      setError('Please select a laboratory');
+    if (currentStep < lastStep) {
+      setCurrentStep(currentStep + 1);
       return;
     }
 
-    if (!selectedProcedure) {
-      setError('Please select a procedure');
-      return;
+    // Final step: every earlier step must still be valid.
+    for (let step = 0; step < lastStep; step += 1) {
+      const message = validateStep(step);
+      if (message) {
+        setCurrentStep(step);
+        setError(message);
+        return;
+      }
     }
 
-    // Validate patient selection for existing patient
-    if (patientType === 'existing' && !selectedPatient) {
-      setError('Please select an existing patient');
-      return;
-    }
-
-    const formData = new FormData(e.currentTarget);
-    const toothNumbersValue = formData.get('toothNumbers');
-    const toothNumbers = toothNumbersValue && typeof toothNumbersValue === 'string'
-      ? toothNumbersValue.split(',').map(t => t.trim()).filter(Boolean)
-      : [];
-
-    // Get lab name from selected lab ID
-    const selectedLabObj = laboratories.find((l: any) => l.id === selectedLab);
     const labName = selectedLabObj ? selectedLabObj.name : '';
 
     // Get patient information based on type
     let patientInfo: any = {};
     if (patientType === 'existing') {
-      const patient = patients.find((p: any) => p.id === selectedPatient);
-      if (patient) {
+      if (selectedPatientObj) {
         patientInfo = {
-          patientId: patient.id,
-          patientFirstName: patient.firstName,
-          patientLastName: patient.lastName,
-          birthday: patient.birthday,
+          patientId: selectedPatientObj.id,
+          patientFirstName: selectedPatientObj.firstName,
+          patientLastName: selectedPatientObj.lastName,
+          birthday: selectedPatientObj.birthday,
         };
       }
     } else {
@@ -360,12 +389,12 @@ export default function CreateCaseModal({ procedure, date, autoSchedule = false,
           doctor: selectedDoctor,
           procedure: selectedProcedure,
           category: selectedProcedure,
-          priority: formData.get('priority') || 'normal',
-          shadeGuide: formData.get('shadeGuide') || undefined,
-          materialType: formData.get('materialType') || undefined,
-          notes: formData.get('notes') || undefined,
+          priority: priority || 'normal',
+          shadeGuide: shadeGuide || undefined,
+          materialType: materialType || undefined,
+          notes: notes || undefined,
           toothNumbers: toothNumbers.length > 0 ? toothNumbers : undefined,
-          estimatedCompletion: formData.get('estimatedCompletion') || undefined,
+          estimatedCompletion: estimatedCompletion || undefined,
           technicianId: selectedTechnicianId || undefined,
           technician: selectedTechnician || undefined,
         },
@@ -373,11 +402,61 @@ export default function CreateCaseModal({ procedure, date, autoSchedule = false,
     });
   };
 
+  const inputClass =
+    'mt-1.5 w-full rounded-xl border border-white/10 bg-slate-950/60 px-4 py-2.5 text-sm text-slate-100 placeholder:text-slate-500 focus:border-primary-400/70 focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed';
+
+  const priorityLabels: Record<string, string> = {
+    normal: t('Normal'),
+    rush: t('Rush'),
+    urgent: t('Urgent'),
+  };
+
+  const patientSummary = patientType === 'existing'
+    ? selectedPatientObj
+      ? `${selectedPatientObj.firstName} ${selectedPatientObj.lastName} (${formatBirthday(selectedPatientObj.birthday)})`
+      : '-'
+    : `${patientFirstName} ${patientLastName} (${patientBirthday ? formatBirthday(`${patientBirthday}T00:00:00`) : '-'})`;
+
+  const reviewSections: { step: number; title: string; rows: [string, string][] }[] = [
+    {
+      step: 0,
+      title: t('Patient'),
+      rows: [
+        [t('Clinic'), selectedClinic || '-'],
+        [t('Patient'), patientSummary],
+        [t('Patient Type'), patientType === 'existing' ? t('Existing Patient') : t('New Patient')],
+      ],
+    },
+    {
+      step: 1,
+      title: t('Case Details'),
+      rows: [
+        [t('Lab'), selectedLabObj?.name || '-'],
+        [t('Procedure/Category'), selectedProcedure || '-'],
+        [t('Doctor'), selectedDoctor || '-'],
+        [t('Priority'), priorityLabels[priority] ?? priority],
+        [t('Reservation'), autoSchedule ? t('Auto-scheduled based on availability') : date.toLocaleDateString()],
+      ],
+    },
+    {
+      step: 2,
+      title: t('Specifications'),
+      rows: [
+        [t('Shade Guide'), shadeGuide || '-'],
+        [t('Material Type'), materialType || '-'],
+        [t('Tooth Numbers'), toothNumbers.length > 0 ? toothNumbers.join(', ') : '-'],
+        [t('Estimated Completion'), estimatedCompletion ? formatBirthday(`${estimatedCompletion}T00:00:00`) : '-'],
+        [t('Technician'), selectedTechnician || '-'],
+        [t('Notes'), notes || '-'],
+      ],
+    },
+  ];
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4">
-      <div className="relative w-full max-w-5xl max-h-[85vh] overflow-y-auto rounded-3xl border border-white/10 bg-slate-900 shadow-2xl">
+      <div className="relative flex w-full max-w-3xl max-h-[90vh] flex-col overflow-hidden rounded-3xl border border-white/10 bg-slate-900 shadow-2xl">
         {/* Header */}
-        <div className="sticky top-0 z-10 flex items-center justify-between border-b border-white/10 bg-slate-900/95 backdrop-blur-xl px-6 sm:px-8 py-5">
+        <div className="flex items-center justify-between border-b border-white/10 px-6 sm:px-8 py-5">
           <div>
             <h2 className="text-xl sm:text-2xl font-semibold text-white">{t('Create Laboratory Case')}</h2>
             <p className="mt-1 text-xs sm:text-sm text-slate-400">
@@ -385,7 +464,9 @@ export default function CreateCaseModal({ procedure, date, autoSchedule = false,
             </p>
           </div>
           <button
+            type="button"
             onClick={onClose}
+            aria-label={t('Close')}
             className="flex-shrink-0 rounded-full p-2 text-slate-400 transition hover:bg-white/10 hover:text-white"
           >
             <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -394,356 +475,434 @@ export default function CreateCaseModal({ procedure, date, autoSchedule = false,
           </button>
         </div>
 
-        {/* Form */}
-        <form onSubmit={handleSubmit} className="p-6 sm:p-8 space-y-5">
-          {error && (
-            <div className="rounded-2xl border border-rose-400/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-100">
-              {error}
-            </div>
-          )}
-
-          {/* Patient Type Selection */}
-          <div className="space-y-3">
-            <h3 className="text-sm font-semibold uppercase tracking-wide text-primary-200">{t('Patient')}</h3>
-            <div className="flex gap-4">
-              <label className="flex items-center gap-2 cursor-pointer">
-                <input
-                  type="radio"
-                  name="patientType"
-                  value="new"
-                  checked={patientType === 'new'}
-                  onChange={() => setPatientType('new')}
-                  className="w-4 h-4 text-primary-500"
-                />
-                <span className="text-sm text-slate-300">{t('New Patient')}</span>
-              </label>
-              <label className="flex items-center gap-2 cursor-pointer">
-                <input
-                  type="radio"
-                  name="patientType"
-                  value="existing"
-                  checked={patientType === 'existing'}
-                  onChange={() => setPatientType('existing')}
-                  className="w-4 h-4 text-primary-500"
-                />
-                <span className="text-sm text-slate-300">{t('Existing Patient')}</span>
-              </label>
-            </div>
-          </div>
-
-          {/* Clinic Selection - Moved here so it comes before patient search */}
-          <div className="space-y-3">
-            <h3 className="text-sm font-semibold uppercase tracking-wide text-primary-200">{t('Clinic')}</h3>
-            <label className="block">
-              <span className="text-sm font-medium text-slate-300">{t('Clinic')} *</span>
-              <select
-                name="clinic"
-                required
-                value={selectedClinicId}
-                onChange={handleClinicChange}
-                disabled={clinicsLoading}
-                className="mt-1.5 w-full rounded-xl border border-white/10 bg-slate-950/60 px-4 py-2.5 text-sm text-slate-100 focus:border-primary-400/70 focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                <option value="">{clinicsLoading ? t('Loading clinics...') : t('Select a clinic')}</option>
-                {visibleClinics.map((clinic: any) => (
-                  <option key={clinic.clinicId} value={clinic.clinicId}>
-                    {clinic.name} ({clinic.companyName})
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-
-          {/* Patient Information */}
-          <div className="space-y-3">
-            <h3 className="text-sm font-semibold uppercase tracking-wide text-primary-200">{t('Patient Information')}</h3>
-            
-            {patientType === 'existing' ? (
-              <div className="space-y-4">
-                {/* Patient Search */}
-                <label className="block">
-                  <span className="text-sm font-medium text-slate-300">{t('Search Patient')} *</span>
-                  <input
-                    type="text"
-                    value={patientSearch}
-                    onChange={(e) => setPatientSearch(e.target.value)}
-                    placeholder={t('Search by name, email, or phone...')}
-                    disabled={!selectedCompanyId}
-                    className="mt-1.5 w-full rounded-xl border border-white/10 bg-slate-950/60 px-4 py-2.5 text-sm text-slate-100 placeholder:text-slate-500 focus:border-primary-400/70 focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed"
-                  />
-                  {!selectedCompanyId && (
-                    <p className="mt-1 text-xs text-slate-500">{t('Please select a clinic first')}</p>
-                  )}
-                </label>
-
-                {/* Patient Selection */}
-                <label className="block">
-                  <span className="text-sm font-medium text-slate-300">{t('Select Patient')} *</span>
-                  <select
-                    value={selectedPatient}
-                    onChange={(e) => setSelectedPatient(e.target.value)}
-                    required
-                    disabled={!selectedCompanyId || patientsLoading}
-                    className="mt-1.5 w-full rounded-xl border border-white/10 bg-slate-950/60 px-4 py-2.5 text-sm text-slate-100 focus:border-primary-400/70 focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed"
+        {/* Stepper */}
+        <nav aria-label={t('Progress')} className="border-b border-white/10 px-6 sm:px-8 py-4">
+          <ol className="flex items-center gap-2">
+            {steps.map((step, index) => {
+              const isActive = index === currentStep;
+              const isComplete = index < currentStep;
+              return (
+                <li key={step.title} className="flex flex-1 items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => isComplete && goToStep(index)}
+                    disabled={!isComplete}
+                    aria-current={isActive ? 'step' : undefined}
+                    className="flex min-w-0 items-center gap-2 text-left disabled:cursor-default"
                   >
-                    <option value="">
-                      {!selectedCompanyId 
-                        ? t('Select clinic first')
-                        : patientsLoading 
-                        ? t('Loading patients...') 
-                        : patients.length === 0 
-                        ? t('No patients found') 
-                        : t('Select a patient')}
-                    </option>
-                    {patients.map((patient: any) => (
-                      <option key={patient.id} value={patient.id}>
-                        {patient.firstName} {patient.lastName} - {formatBirthday(patient.birthday)}
-                        {patient.email && ` - ${patient.email}`}
+                    <span
+                      className={`flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full border text-sm font-semibold transition ${
+                        isActive
+                          ? 'border-primary-400 bg-primary-500 text-slate-950'
+                          : isComplete
+                          ? 'border-primary-400/60 bg-primary-500/15 text-primary-200'
+                          : 'border-white/15 text-slate-500'
+                      }`}
+                    >
+                      {isComplete ? (
+                        <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M5 13l4 4L19 7" />
+                        </svg>
+                      ) : (
+                        index + 1
+                      )}
+                    </span>
+                    <span className="hidden min-w-0 sm:block">
+                      <span className={`block truncate text-sm font-medium ${isActive ? 'text-white' : isComplete ? 'text-slate-300' : 'text-slate-500'}`}>
+                        {step.title}
+                      </span>
+                      <span className="block truncate text-xs text-slate-500">{step.description}</span>
+                    </span>
+                  </button>
+                  {index < lastStep && (
+                    <span className={`h-px flex-1 ${isComplete ? 'bg-primary-400/60' : 'bg-white/10'}`} aria-hidden="true" />
+                  )}
+                </li>
+              );
+            })}
+          </ol>
+          <p className="mt-3 text-sm text-slate-300 sm:hidden">
+            {t('Step {current} of {total}', { current: currentStep + 1, total: steps.length })}: {steps[currentStep].title}
+          </p>
+        </nav>
+
+        {/* Form */}
+        <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
+          <div className="flex-1 space-y-5 overflow-y-auto p-6 sm:p-8">
+            {error && (
+              <div role="alert" className="rounded-2xl border border-rose-400/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-100">
+                {error}
+              </div>
+            )}
+
+            {currentStep === 0 && (
+              <>
+                <label className="block">
+                  <span className="text-sm font-medium text-slate-300">{t('Clinic')} *</span>
+                  <select
+                    name="clinic"
+                    required
+                    value={selectedClinicId}
+                    onChange={handleClinicChange}
+                    disabled={clinicsLoading}
+                    className={inputClass}
+                  >
+                    <option value="">{clinicsLoading ? t('Loading clinics...') : t('Select a clinic')}</option>
+                    {visibleClinics.map((clinic: any) => (
+                      <option key={clinic.clinicId} value={clinic.clinicId}>
+                        {clinic.name} ({clinic.companyName})
                       </option>
                     ))}
                   </select>
                 </label>
 
-                {/* Show selected patient details */}
-                {selectedPatient && patients.find((p: any) => p.id === selectedPatient) && (
-                  <div className="rounded-xl border border-primary-400/30 bg-primary-500/5 p-4">
-                    <h4 className="text-sm font-semibold text-primary-300 mb-2">{t('Patient Details')}</h4>
-                    {(() => {
-                      const patient = patients.find((p: any) => p.id === selectedPatient);
-                      return (
+                <fieldset className="space-y-2">
+                  <legend className="text-sm font-medium text-slate-300">{t('Patient')} *</legend>
+                  <div className="grid grid-cols-2 gap-3">
+                    {(['new', 'existing'] as const).map((type) => (
+                      <label
+                        key={type}
+                        className={`flex cursor-pointer items-center gap-3 rounded-xl border px-4 py-3 text-sm transition ${
+                          patientType === type
+                            ? 'border-primary-400/70 bg-primary-500/10 text-white'
+                            : 'border-white/10 text-slate-300 hover:border-white/20'
+                        }`}
+                      >
+                        <input
+                          type="radio"
+                          name="patientType"
+                          value={type}
+                          checked={patientType === type}
+                          onChange={() => setPatientType(type)}
+                          className="h-4 w-4 text-primary-500"
+                        />
+                        {type === 'new' ? t('New Patient') : t('Existing Patient')}
+                      </label>
+                    ))}
+                  </div>
+                </fieldset>
+
+                {patientType === 'existing' ? (
+                  <div className="space-y-4">
+                    <label className="block">
+                      <span className="text-sm font-medium text-slate-300">{t('Search Patient')}</span>
+                      <input
+                        type="text"
+                        value={patientSearch}
+                        onChange={(e) => setPatientSearch(e.target.value)}
+                        placeholder={t('Search by name, email, or phone...')}
+                        disabled={!selectedCompanyId}
+                        className={inputClass}
+                      />
+                      {!selectedCompanyId && (
+                        <p className="mt-1 text-xs text-slate-500">{t('Please select a clinic first')}</p>
+                      )}
+                    </label>
+
+                    <label className="block">
+                      <span className="text-sm font-medium text-slate-300">{t('Select Patient')} *</span>
+                      <select
+                        value={selectedPatient}
+                        onChange={(e) => setSelectedPatient(e.target.value)}
+                        required
+                        disabled={!selectedCompanyId || patientsLoading}
+                        className={inputClass}
+                      >
+                        <option value="">
+                          {!selectedCompanyId
+                            ? t('Select clinic first')
+                            : patientsLoading
+                            ? t('Loading patients...')
+                            : patients.length === 0
+                            ? t('No patients found')
+                            : t('Select a patient')}
+                        </option>
+                        {patients.map((patient: any) => (
+                          <option key={patient.id} value={patient.id}>
+                            {patient.firstName} {patient.lastName} - {formatBirthday(patient.birthday)}
+                            {patient.email && ` - ${patient.email}`}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+
+                    {selectedPatientObj && (
+                      <div className="rounded-xl border border-primary-400/30 bg-primary-500/5 p-4">
+                        <h4 className="mb-2 text-sm font-semibold text-primary-300">{t('Patient Details')}</h4>
                         <div className="space-y-1 text-sm text-slate-300">
-                          <p><span className="text-slate-500">{t('Name')}:</span> {patient.firstName} {patient.lastName}</p>
-                          <p><span className="text-slate-500">{t('Birthday')}:</span> {formatBirthday(patient.birthday)}</p>
-                          {patient.email && <p><span className="text-slate-500">{t('Email')}:</span> {patient.email}</p>}
-                          {patient.phone && <p><span className="text-slate-500">{t('Phone')}:</span> {patient.phone}</p>}
+                          <p><span className="text-slate-500">{t('Name')}:</span> {selectedPatientObj.firstName} {selectedPatientObj.lastName}</p>
+                          <p><span className="text-slate-500">{t('Birthday')}:</span> {formatBirthday(selectedPatientObj.birthday)}</p>
+                          {selectedPatientObj.email && <p><span className="text-slate-500">{t('Email')}:</span> {selectedPatientObj.email}</p>}
+                          {selectedPatientObj.phone && <p><span className="text-slate-500">{t('Phone')}:</span> {selectedPatientObj.phone}</p>}
                         </div>
-                      );
-                    })()}
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <label className="block">
+                      <span className="text-sm font-medium text-slate-300">{t('First Name')} *</span>
+                      <input
+                        type="text"
+                        name="patientFirstName"
+                        value={patientFirstName}
+                        onChange={(e) => setPatientFirstName(e.target.value)}
+                        required
+                        className={inputClass}
+                        placeholder="John"
+                      />
+                    </label>
+                    <label className="block">
+                      <span className="text-sm font-medium text-slate-300">{t('Last Name')} *</span>
+                      <input
+                        type="text"
+                        name="patientLastName"
+                        value={patientLastName}
+                        onChange={(e) => setPatientLastName(e.target.value)}
+                        required
+                        className={inputClass}
+                        placeholder="Doe"
+                      />
+                    </label>
+                    <label className="block">
+                      <span className="text-sm font-medium text-slate-300">{t('Birthday')} *</span>
+                      <input
+                        type="date"
+                        name="birthday"
+                        value={patientBirthday}
+                        onChange={(e) => setPatientBirthday(e.target.value)}
+                        required
+                        className={inputClass}
+                      />
+                    </label>
                   </div>
                 )}
+              </>
+            )}
+
+            {currentStep === 1 && (
+              <div className="grid gap-4 sm:grid-cols-2">
+                <label className="block">
+                  <span className="text-sm font-medium text-slate-300">{t('Lab')} *</span>
+                  <select
+                    name="lab"
+                    required
+                    value={selectedLab}
+                    onChange={handleLabChange}
+                    disabled={labsLoading}
+                    className={inputClass}
+                  >
+                    <option value="">{labsLoading ? t('Loading...') : t('Select a laboratory')}</option>
+                    {laboratories.map((lab: any) => (
+                      <option key={lab.id} value={lab.id}>{lab.name}</option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="block">
+                  <span className="text-sm font-medium text-slate-300">{t('Procedure/Category')} *</span>
+                  <select
+                    name="category"
+                    required
+                    value={selectedProcedure}
+                    onChange={(e) => setSelectedProcedure(e.target.value)}
+                    disabled={!selectedLab || availableProcedures.length === 0}
+                    className={inputClass}
+                  >
+                    <option value="">
+                      {!selectedLab
+                        ? t('Select a lab first')
+                        : availableProcedures.length === 0
+                        ? t('No procedures configured')
+                        : t('Select a procedure')}
+                    </option>
+                    {availableProcedures.map((proc) => (
+                      <option key={proc} value={proc}>{proc}</option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="block">
+                  <span className="text-sm font-medium text-slate-300">{t('Doctor')} *</span>
+                  <select
+                    name="doctor"
+                    required
+                    value={selectedDoctorId}
+                    onChange={handleDoctorChange}
+                    disabled={!selectedClinicId || usersLoading}
+                    className={inputClass}
+                  >
+                    <option value="">
+                      {!selectedClinicId
+                        ? t('Select a clinic first')
+                        : usersLoading
+                        ? t('Loading doctors...')
+                        : doctors.length === 0
+                        ? t('No doctors found')
+                        : t('Select a doctor')}
+                    </option>
+                    {doctors.map((doctor: any) => (
+                      <option key={doctor.id} value={doctor.id}>
+                        {doctor.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <fieldset>
+                  <legend className="text-sm font-medium text-slate-300">{t('Priority')}</legend>
+                  <div className="mt-1.5 grid grid-cols-3 gap-2">
+                    {Object.entries(priorityLabels).map(([value, label]) => (
+                      <label
+                        key={value}
+                        className={`cursor-pointer rounded-xl border px-3 py-2.5 text-center text-sm transition ${
+                          priority === value
+                            ? 'border-primary-400/70 bg-primary-500/10 text-white'
+                            : 'border-white/10 text-slate-300 hover:border-white/20'
+                        }`}
+                      >
+                        <input
+                          type="radio"
+                          name="priority"
+                          value={value}
+                          checked={priority === value}
+                          onChange={() => setPriority(value)}
+                          className="sr-only"
+                        />
+                        {label}
+                      </label>
+                    ))}
+                  </div>
+                </fieldset>
               </div>
-            ) : (
-              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            )}
+
+            {currentStep === 2 && (
+              <div className="grid gap-4 sm:grid-cols-2">
                 <label className="block">
-                  <span className="text-sm font-medium text-slate-300">{t('First Name')} *</span>
+                  <span className="text-sm font-medium text-slate-300">{t('Shade Guide')}</span>
                   <input
                     type="text"
-                    name="patientFirstName"
-                    value={patientFirstName}
-                    onChange={(e) => setPatientFirstName(e.target.value)}
-                    required
-                    className="mt-1.5 w-full rounded-xl border border-white/10 bg-slate-950/60 px-4 py-2.5 text-sm text-slate-100 placeholder:text-slate-500 focus:border-primary-400/70 focus:outline-none"
-                    placeholder="John"
+                    name="shadeGuide"
+                    value={shadeGuide}
+                    onChange={(e) => setShadeGuide(e.target.value)}
+                    className={inputClass}
+                    placeholder="A2, B1, etc."
                   />
                 </label>
                 <label className="block">
-                  <span className="text-sm font-medium text-slate-300">{t('Last Name')} *</span>
+                  <span className="text-sm font-medium text-slate-300">{t('Material Type')}</span>
                   <input
                     type="text"
-                    name="patientLastName"
-                    value={patientLastName}
-                    onChange={(e) => setPatientLastName(e.target.value)}
-                    required
-                    className="mt-1.5 w-full rounded-xl border border-white/10 bg-slate-950/60 px-4 py-2.5 text-sm text-slate-100 placeholder:text-slate-500 focus:border-primary-400/70 focus:outline-none"
-                    placeholder="Doe"
+                    name="materialType"
+                    value={materialType}
+                    onChange={(e) => setMaterialType(e.target.value)}
+                    className={inputClass}
+                    placeholder="Zirconia, E-max, etc."
                   />
                 </label>
                 <label className="block">
-                  <span className="text-sm font-medium text-slate-300">{t('Birthday')} *</span>
+                  <span className="text-sm font-medium text-slate-300">{t('Tooth Numbers')}</span>
+                  <input
+                    type="text"
+                    name="toothNumbers"
+                    value={toothNumbersInput}
+                    onChange={(e) => setToothNumbersInput(e.target.value)}
+                    className={inputClass}
+                    placeholder="8, 9, 10"
+                  />
+                </label>
+                <label className="block">
+                  <span className="text-sm font-medium text-slate-300">{t('Estimated Completion')}</span>
                   <input
                     type="date"
-                    name="birthday"
-                    value={patientBirthday}
-                    onChange={(e) => setPatientBirthday(e.target.value)}
-                    required
-                    className="mt-1.5 w-full rounded-xl border border-white/10 bg-slate-950/60 px-4 py-2.5 text-sm text-slate-100 focus:border-primary-400/70 focus:outline-none"
+                    name="estimatedCompletion"
+                    value={estimatedCompletion}
+                    onChange={(e) => setEstimatedCompletion(e.target.value)}
+                    className={inputClass}
+                  />
+                </label>
+                <label className="block sm:col-span-2">
+                  <span className="text-sm font-medium text-slate-300">{t('Technician')}</span>
+                  <select
+                    name="technician"
+                    value={selectedTechnicianId}
+                    onChange={handleTechnicianChange}
+                    disabled={techLoading}
+                    className={inputClass}
+                  >
+                    <option value="">
+                      {techLoading
+                        ? t('Loading technicians...')
+                        : technicians.length === 0
+                        ? t('No technicians found')
+                        : t('Select a technician (optional)')}
+                    </option>
+                    {technicians.map((tech: any) => (
+                      <option key={tech.id} value={tech.id}>
+                        {tech.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="block sm:col-span-2">
+                  <span className="text-sm font-medium text-slate-300">{t('Notes')}</span>
+                  <textarea
+                    name="notes"
+                    rows={3}
+                    value={notes}
+                    onChange={(e) => setNotes(e.target.value)}
+                    className={`${inputClass} resize-none`}
+                    placeholder="Special instructions or notes..."
                   />
                 </label>
               </div>
             )}
-          </div>
 
-          {/* Case Details */}
-          <div className="space-y-3">
-            <h3 className="text-sm font-semibold uppercase tracking-wide text-primary-200">{t('Case Details')}</h3>
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              {/* Lab - First */}
-              <label className="block">
-                <span className="text-sm font-medium text-slate-300">{t('Lab')} *</span>
-                <select
-                  name="lab"
-                  required
-                  value={selectedLab}
-                  onChange={handleLabChange}
-                  disabled={labsLoading}
-                  className="mt-1.5 w-full rounded-xl border border-white/10 bg-slate-950/60 px-4 py-2.5 text-sm text-slate-100 focus:border-primary-400/70 focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  <option value="">{labsLoading ? t('Loading...') : t('Select a laboratory')}</option>
-                  {laboratories.map((lab: any) => (
-                    <option key={lab.id} value={lab.id}>{lab.name}</option>
-                  ))}
-                </select>
-              </label>
-
-              {/* Category/Procedure - Disabled until lab is selected */}
-              <label className="block">
-                <span className="text-sm font-medium text-slate-300">{t('Procedure/Category')} *</span>
-                <select
-                  name="category"
-                  required
-                  value={selectedProcedure}
-                  onChange={(e) => setSelectedProcedure(e.target.value)}
-                  disabled={!selectedLab || availableProcedures.length === 0}
-                  className="mt-1.5 w-full rounded-xl border border-white/10 bg-slate-950/60 px-4 py-2.5 text-sm text-slate-100 focus:border-primary-400/70 focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  <option value="">
-                    {!selectedLab 
-                      ? t('Select a lab first') 
-                      : availableProcedures.length === 0 
-                      ? t('No procedures configured') 
-                      : t('Select a procedure')}
-                  </option>
-                  {availableProcedures.map((proc) => (
-                    <option key={proc} value={proc}>{proc}</option>
-                  ))}
-                </select>
-              </label>
-
-              <label className="block">
-                <span className="text-sm font-medium text-slate-300">{t('Priority')}</span>
-                <select
-                  name="priority"
-                  className="mt-1.5 w-full rounded-xl border border-white/10 bg-slate-950/60 px-4 py-2.5 text-sm text-slate-100 focus:border-primary-400/70 focus:outline-none"
-                >
-                  <option value="normal">Normal</option>
-                  <option value="rush">Rush</option>
-                  <option value="urgent">Urgent</option>
-                </select>
-              </label>
-
-              <label className="block">
-                <span className="text-sm font-medium text-slate-300">{t('Doctor')} *</span>
-                <select
-                  name="doctor"
-                  required
-                  value={selectedDoctorId}
-                  onChange={handleDoctorChange}
-                  disabled={!selectedClinicId || usersLoading}
-                  className="mt-1.5 w-full rounded-xl border border-white/10 bg-slate-950/60 px-4 py-2.5 text-sm text-slate-100 focus:border-primary-400/70 focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  <option value="">
-                    {!selectedClinicId 
-                      ? t('Select a clinic first') 
-                      : usersLoading 
-                      ? t('Loading doctors...') 
-                      : doctors.length === 0 
-                      ? t('No doctors found') 
-                      : t('Select a doctor')}
-                  </option>
-                  {doctors.map((doctor: any) => (
-                    <option key={doctor.id} value={doctor.id}>
-                      {doctor.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
-          </div>
-
-          {/* Technical Details */}
-          <div className="space-y-3">
-            <h3 className="text-sm font-semibold uppercase tracking-wide text-primary-200">{t('Technical Specifications')}</h3>
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              <label className="block">
-                <span className="text-sm font-medium text-slate-300">{t('Shade Guide')}</span>
-                <input
-                  type="text"
-                  name="shadeGuide"
-                  className="mt-1.5 w-full rounded-xl border border-white/10 bg-slate-950/60 px-4 py-2.5 text-sm text-slate-100 placeholder:text-slate-500 focus:border-primary-400/70 focus:outline-none"
-                  placeholder="A2, B1, etc."
-                />
-              </label>
-              <label className="block">
-                <span className="text-sm font-medium text-slate-300">{t('Material Type')}</span>
-                <input
-                  type="text"
-                  name="materialType"
-                  className="mt-1.5 w-full rounded-xl border border-white/10 bg-slate-950/60 px-4 py-2.5 text-sm text-slate-100 placeholder:text-slate-500 focus:border-primary-400/70 focus:outline-none"
-                  placeholder="Zirconia, E-max, etc."
-                />
-              </label>
-              <label className="block">
-                <span className="text-sm font-medium text-slate-300">{t('Tooth Numbers')}</span>
-                <input
-                  type="text"
-                  name="toothNumbers"
-                  className="mt-1.5 w-full rounded-xl border border-white/10 bg-slate-950/60 px-4 py-2.5 text-sm text-slate-100 placeholder:text-slate-500 focus:border-primary-400/70 focus:outline-none"
-                  placeholder="8, 9, 10"
-                />
-              </label>
-              <label className="block">
-                <span className="text-sm font-medium text-slate-300">{t('Estimated Completion')}</span>
-                <input
-                  type="date"
-                  name="estimatedCompletion"
-                  className="mt-1.5 w-full rounded-xl border border-white/10 bg-slate-950/60 px-4 py-2.5 text-sm text-slate-100 focus:border-primary-400/70 focus:outline-none"
-                />
-              </label>
-              <label className="block lg:col-span-2">
-                <span className="text-sm font-medium text-slate-300">{t('Technician')}</span>
-                <select
-                  name="technician"
-                  value={selectedTechnicianId}
-                  onChange={handleTechnicianChange}
-                  disabled={techLoading}
-                  className="mt-1.5 w-full rounded-xl border border-white/10 bg-slate-950/60 px-4 py-2.5 text-sm text-slate-100 focus:border-primary-400/70 focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  <option value="">
-                    {techLoading 
-                      ? t('Loading technicians...') 
-                      : technicians.length === 0 
-                      ? t('No technicians found') 
-                      : t('Select a technician (optional)')}
-                  </option>
-                  {technicians.map((tech: any) => (
-                    <option key={tech.id} value={tech.id}>
-                      {tech.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
-          </div>
-
-          {/* Notes */}
-          <div className="space-y-3">
-            <h3 className="text-sm font-semibold uppercase tracking-wide text-primary-200">{t('Notes')}</h3>
-            <label className="block">
-              <span className="sr-only">{t('Notes')}</span>
-              <textarea
-                name="notes"
-                rows={3}
-                className="mt-1.5 w-full rounded-xl border border-white/10 bg-slate-950/60 px-4 py-2.5 text-sm text-slate-100 placeholder:text-slate-500 focus:border-primary-400/70 focus:outline-none resize-none"
-                placeholder="Special instructions or notes..."
-              />
-            </label>
+            {currentStep === 3 && (
+              <div className="space-y-4">
+                {reviewSections.map((section) => (
+                  <section key={section.step} className="rounded-2xl border border-white/10 bg-slate-950/40 p-4">
+                    <div className="mb-3 flex items-center justify-between">
+                      <h3 className="text-sm font-semibold uppercase tracking-wide text-primary-200">{section.title}</h3>
+                      <button
+                        type="button"
+                        onClick={() => goToStep(section.step)}
+                        className="text-xs font-semibold text-primary-300 transition hover:text-primary-200"
+                      >
+                        {t('Edit')}
+                      </button>
+                    </div>
+                    <dl className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-2">
+                      {section.rows.map(([label, value]) => (
+                        <div key={label} className="min-w-0">
+                          <dt className="text-xs text-slate-500">{label}</dt>
+                          <dd className="break-words text-slate-200">{value}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                  </section>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* Action Buttons */}
-          <div className="flex flex-col-reverse sm:flex-row gap-3 pt-4 border-t border-white/10">
+          <div className="flex flex-col-reverse gap-3 border-t border-white/10 px-6 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-8">
             <button
               type="button"
-              onClick={onClose}
-              className="flex-1 sm:flex-none rounded-xl border border-white/10 px-6 py-2.5 text-sm font-semibold text-slate-300 transition hover:border-white/20 hover:text-white"
+              onClick={currentStep === 0 ? onClose : () => goToStep(currentStep - 1)}
+              className="rounded-xl border border-white/10 px-6 py-2.5 text-sm font-semibold text-slate-300 transition hover:border-white/20 hover:text-white"
             >
-              {t('Cancel')}
+              {currentStep === 0 ? t('Cancel') : t('Back')}
             </button>
             <button
+              key={currentStep === lastStep ? 'create' : 'next'}
               type="submit"
               disabled={loading}
-              className="flex-1 sm:flex-none rounded-xl bg-primary-500 px-6 py-2.5 text-sm font-semibold text-slate-950 transition hover:bg-primary-400 disabled:opacity-50"
+              className="rounded-xl bg-primary-500 px-6 py-2.5 text-sm font-semibold text-slate-950 transition hover:bg-primary-400 disabled:opacity-50"
             >
-              {loading ? t('Creating...') : t('Create Case')}
+              {currentStep < lastStep ? t('Next') : loading ? t('Creating...') : t('Create Case')}
             </button>
           </div>
         </form>
